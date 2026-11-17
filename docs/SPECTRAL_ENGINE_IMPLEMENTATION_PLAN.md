@@ -1,19 +1,29 @@
 # Spectral Engine implementation plan
 
-Status: architecture and implementation plan; no production-readiness claim.
+Status: implementation specification; no production-readiness claim.
 Target repository: `concreteballs/Ifyouhhjjg`.
 Target branch: `main`.
-Scope: a separately deployable knowledge engine and its trust, monitoring, offline and integration boundaries. This plan does not authorize implementation by itself.
+Primary deliverable: a separately deployable Spectral Engine service with a versioned access contract, protected knowledge retrieval, trust enforcement, monitoring, offline synchronization and external consensus integration.
+
+This document defines the Spectral Core/Spectral Engine work only. It does not authorize changes to YJ-64 application internals or YJ64 Engineering Core. Their responsibilities are specified as external contracts.
 
 ## 1. Architectural objective
 
-Build Spectral Engine as a separate module/service for searching, resolving and validating structured knowledge stored at spectral addresses. The engine is hosted centrally by default and can also run locally on a robot or other trusted device.
+Build Spectral Engine as a separate knowledge service/module. Its primary purpose is to store, resolve, search and validate structured knowledge addressed through the spectral system. The default deployment is a centrally hosted server service. A compatible local runtime may also run on a robot or trusted device.
 
-The local and network deployments must expose the same versioned access contract. A robot may cache or synchronize the knowledge it needs, but it is not required to hold the entire continuously updated knowledge base. It can operate from its local approved knowledge package while disconnected and synchronize changes when connectivity returns.
+Local and network deployments must expose the same versioned access contract and equivalent authorization semantics. A robot does not need to download the entire continuously updated corpus. It receives signed, scoped knowledge packs, operates autonomously within their approved scope while disconnected, and synchronizes updates when connectivity returns.
 
-The knowledge engine, the spectral network router, the YJ-64 application, the cloud autonomous agent and the model-consensus mechanism are separate systems. They communicate through explicit versioned contracts; their internal modules must not be merged.
+Keep these systems separate:
+- Spectral Engine: knowledge catalogue, spectral-address resolution, retrieval, evidence/provenance and knowledge lifecycle.
+- Spectral network router: packet addressing, forwarding and network routing; not semantic knowledge search.
+- YJ-64: user application, shared chat, model integrations, user interface and consensus interaction initiated by the user.
+- YJ64 Engineering Core: cloud autonomous agent, task execution, durable agent-task state, adaptive consensus orchestration and recovery.
+- Consensus participants/providers: external LLMs and other expert services.
+- Supervisor/trust controls: policy enforcement at service boundaries; not merely client-side prompt instructions.
 
-## 2. Existing baseline and boundaries
+Systems communicate through documented, versioned APIs and events. Do not merge their internal modules.
+
+## 2. Scope, existing baseline and ownership
 
 ### 2.1 Existing Spectral Core capabilities to preserve
 
@@ -25,69 +35,76 @@ The knowledge engine, the spectral network router, the YJ-64 application, the cl
 - [x] Reserved-region and extension-point metadata.
 - [x] Separate network-routing emulator, packet authentication, replay receipts and route-correction mechanisms.
 - [x] Embedded monitor and external diagnostic collector with strict report allowlists, bounded storage and loopback-only receiver.
-- [ ] A semantic knowledge retrieval engine.
-- [ ] A server API for knowledge access.
-- [ ] A common local/network access contract.
-- [ ] A trust gateway that enforces access to knowledge.
-- [ ] Cross-device behavioural monitoring and coordinated quarantine.
-- [ ] Offline knowledge-pack synchronization.
-- [ ] A consensus adapter for external model groups.
+- [ ] Semantic knowledge retrieval engine and knowledge-cell corpus.
+- [ ] Hosted knowledge API and common local/network contract.
+- [ ] Server-enforced trust gateway and knowledge-use permissions.
+- [ ] Cross-device behaviour monitoring and coordinated quarantine.
+- [ ] Signed offline knowledge packs and synchronization.
+- [ ] Consensus/evidence adapter and base-initiated expert-review event.
 
-Existing metadata, routing functions, diagnostics and checksums must not be represented as implementations of the missing capabilities above.
+Existing metadata, routing functions, diagnostics and checksums are not implementations of the missing capabilities.
 
-### 2.2 Non-goals and separation rules
+### 2.2 Responsibility matrix
 
-- The knowledge search engine is not the packet router or meta-router.
-- The network router continues to route packets; it must not interpret knowledge queries.
-- YJ-64 application internals (MessageDistributor, PersistentCore, private archives, API-key handling, UI and local chat storage) are outside this repository's implementation scope.
-- YJ64 Engineering Core remains an external autonomous-agent system. Integration is through a documented API/event contract only.
-- The consensus engine remains in YJ-64. Spectral Core may provide a client/adapter and receive validated requests; it must not copy or replace YJ-64's consensus implementation.
-- The existing SQLite database remains the current structural metadata backend. Do not assume it is the final store for the full knowledge corpus. Define a storage adapter and select the corpus backend after measured capacity, concurrency, recovery and deployment requirements.
-- No changes to protected/fundamental knowledge areas may be made automatically by embeddings, agents or consensus participants.
+| Capability | Responsible system | Spectral Engine responsibility |
+|---|---|---|
+| Shared chat, user buttons, model-provider calls | YJ-64 | No UI/provider implementation; expose compatible contracts only |
+| Three-stage consensus and adaptive cycles | YJ64 Engineering Core orchestration, using YJ-64 model access | Accept bounded evidence/review requests; return evidence packages and review results |
+| Cloud-agent execution and task recovery | YJ64 Engineering Core | No agent runtime; authenticate and authorize its requests |
+| Durable consensus task, rounds and cycle history | YJ64 Engineering Core | Retain only knowledge access/audit records and review references needed by its own service |
+| Android push, deep links and pending-task screen | YJ-64 | Emit/return machine-readable review/task references; no Android notification code |
+| Knowledge catalogue, spectral resolution and retrieval | Spectral Engine | Implement fully |
+| Provenance, evidence status and knowledge versioning | Spectral Engine | Implement fully |
+| Trust gateway, knowledge permissions and extraction controls | Spectral Engine | Enforce server-side on every protected path |
+| Initiating expert review on knowledge conflict | Spectral Engine detects and submits event; external coordinator runs consensus | Provide event/API, not an internal copy of the consensus engine |
+| Approval of protected/fundamental knowledge changes | Authorized human/owner workflow | Stage and validate proposals; never self-approve protected changes |
 
-## 3. Core access contract
+YJ-64 application internals (MessageDistributor, PersistentCore, private archives, API-key handling, UI and local chat storage) are outside this repository's implementation scope. Do not copy, refactor or replace them.
 
-Define a versioned, transport-neutral request/response contract used by both local and network deployments.
+The consensus engine remains external. Spectral Core may implement a client/adapter and a review-event producer/consumer, but must not reproduce the consensus orchestrator.
+
+The existing SQLite database is the current structural metadata backend. Do not assume it is the final corpus backend. Define a storage adapter and choose the corpus store after measuring scale, concurrency, recovery, operational and deployment requirements.
+
+## 3. Shared access contract and security model
+
+Define a versioned, transport-neutral request/response contract used by hosted and local deployments.
 
 ### 3.1 Request envelope
 
-Every request must carry, as applicable:
-
+Every request carries, as applicable:
 - protocol/schema version;
 - request ID and idempotency key;
-- authenticated subject, device and application identities;
+- authenticated subject, device, application and module identities;
 - session ID and issued/expiry timestamps;
-- requested operation and purpose;
+- operation, purpose and task/correlation ID;
 - query or exact spectral address;
 - permitted knowledge scopes;
-- requested use: read, answer support, reasoning verification, robot decision support, training, fine-tuning, local retention, relay, export or copy;
-- client knowledge-pack/version state;
-- trust level and available attestation evidence;
+- intended use: read, answer support, reasoning verification, robot decision support, training, fine-tuning, local retention, relay, export or copy;
+- client knowledge-pack and policy/manifest versions;
+- trust tier and available attestation evidence;
 - bounded result count, token/byte budget and timeout.
 
-Reject unknown operations, unknown schema versions, malformed fields, excessive sizes, stale timestamps and unrecognized scopes by default.
+Reject unknown operations, unsupported schema versions, malformed/oversized fields, stale timestamps and unrecognized scopes by default.
 
 ### 3.2 Response envelope
 
-Every response must preserve:
-
-- request ID and protocol version;
-- resolved spectral addresses;
-- returned knowledge-cell identifiers;
+Every response preserves:
+- request ID, protocol version and correlation/task ID;
+- resolved spectral addresses and returned knowledge-cell IDs;
 - content and structured relations;
-- provenance and source references;
-- confidence/evidence status and known contradictions;
-- knowledge version and freshness;
-- applicable use restrictions;
+- provenance/source references;
+- evidence status, confidence context and known contradictions;
+- knowledge version, freshness and pack version where relevant;
+- use restrictions and permitted onward operations;
 - completeness/truncation status;
 - trust/policy decision and safe diagnostic reason;
 - integrity metadata for the returned package.
 
-A model's agreement, an embedding similarity score or a successful API call is not evidence that a knowledge item is true.
+A model's agreement, embedding similarity or successful API call is not evidence that a knowledge item is true.
 
 ### 3.3 Operations and permissions
 
-Use explicit least-privilege permissions. Reading must not imply permission to train on, retain, export or redistribute the data.
+Use least privilege and default-deny. Reading does not imply permission to train on, retain, export, copy or redistribute data.
 
 At minimum separate:
 - knowledge_read;
@@ -102,305 +119,443 @@ At minimum separate:
 - copy;
 - propose_knowledge_change;
 - approve_knowledge_change;
-- administer_trust_policy.
+- administer_trust_policy;
+- request_expert_review.
 
-Apply default-deny. Check the permission immediately before every protected operation, not only at session creation. Revocation must invalidate subsequent operations. Agents and model participants cannot grant permissions to themselves or others.
+Check permission immediately before each protected operation, not only at session creation. Revocation must affect subsequent operations. Agents and model participants cannot grant permissions to themselves or others.
+
+### 3.4 Event envelope shared with external systems
+
+All cross-system events use a versioned envelope with:
+- event_id (globally unique);
+- event_type;
+- schema_version;
+- task_id and correlation_id;
+- source_system and authenticated source identity;
+- created_at and expires_at;
+- sequence/version where ordering matters;
+- payload;
+- idempotency_key;
+- trace/causation reference.
+
+The receiver validates authentication, authorization, schema, expiry and idempotency before accepting an event. Delivery is at-least-once with idempotent processing, explicit acknowledgement, bounded retry/backoff, dead-letter handling and replay-safe recovery. Do not claim exactly-once network delivery. Use TLS in transit and signed/authenticated service identities. Never put provider API keys, credentials or secrets in chat messages or event payloads.
 
 ## 4. Knowledge retrieval engine
 
 ### 4.1 Retrieval pipeline
 
-Implement the retrieval pipeline as a distinct engine behind the access contract:
+Implement a distinct retrieval engine behind the access contract:
 
-1. Authenticate the caller and evaluate purpose/scope.
-2. Parse intent and context without treating untrusted query text as policy instructions.
+1. Authenticate caller and evaluate purpose/scope.
+2. Parse intent/context without treating untrusted query text as policy instructions.
 3. Resolve candidate knowledge domains through a hierarchical, partitioned catalogue.
 4. Run hybrid retrieval: lexical/full-text search, embeddings, spectral-address indexes and metadata filters.
 5. Resolve complete spectral addresses and retrieve permitted knowledge cells.
 6. Traverse only bounded, relevant semantic relations.
 7. Validate provenance, evidence status, version and freshness.
-8. Rerank and deduplicate without collapsing distinct concepts solely because embeddings are close.
-9. Build a bounded evidence package for the requesting model or agent.
-10. Record a privacy-preserving access event and enforce output/export budgets.
+8. Rerank/deduplicate without collapsing distinct concepts solely because embeddings are close.
+9. Build a bounded evidence package for the requesting model/agent.
+10. Record a privacy-minimized access event and enforce cumulative output/export budgets.
 
-### 4.2 Knowledge-cell requirements
+### 4.2 Knowledge-cell model
 
-Each knowledge cell should support stable identity, spectral address, type, content, source/provenance, timestamps, version, evidence status, confidence, scope, usage permissions, relations and change history.
+Each cell supports stable identity, spectral address, type, content, source/provenance, timestamps, version, evidence status, confidence context, scope, usage permissions, relations and change history.
 
-Distinguish verified facts, sourced claims, hypotheses, interpretations, unresolved questions and disputed items. Preserve conflicting claims with provenance instead of silently merging them.
+Distinguish verified facts, sourced claims, hypotheses, interpretations, unresolved questions and disputed items. Preserve conflicting claims with provenance rather than silently merging them.
 
 ### 4.3 Catalogue and indexing
 
-- Use a multi-level catalogue; do not create one unbounded catalogue document.
+- Use a multi-level catalogue, not one unbounded catalogue document.
 - Partition indexes by domain and address range.
 - Keep lexical, embedding, graph and spectral indexes independently inspectable and rebuildable.
-- Embeddings assist candidate discovery and ranking; they do not define identity or authorize merges.
-- Support incremental index updates and versioned index snapshots.
-- Keep search-engine indexes separate from the network router's routing tables.
+- Embeddings assist candidate discovery/ranking; they do not define identity or authorize merges.
+- Support incremental index updates and versioned snapshots.
+- Keep knowledge-search indexes separate from network-router routing tables.
 
 ### 4.4 Controlled knowledge evolution
 
 - New, uncertain and explicitly open areas may accept staged machine-generated proposals.
 - Fundamental domains, postulates and protected regions are immutable to autonomous writers.
-- Before approval, a proposal must describe its purpose, affected cells/branches/relations, evidence, expected consequences and rollback plan.
+- Each proposal states purpose, affected cells/branches/relations, evidence, expected consequences and rollback plan.
 - Multi-branch changes require one consolidated impact report and explicit approval.
 - Preserve previous content, addresses, provenance and versions; support non-destructive rollback.
-- A consensus result may recommend a change but cannot approve or commit a protected change.
+- Consensus may recommend a change but cannot approve or commit a protected change.
+- Similarity is a reason to investigate a relation, never sufficient grounds to merge identities.
 
-## 5. Local and network deployment
+## 5. Evidence validation and consensus integration
 
-### 5.1 One contract, two deployment modes
+### 5.1 Principle: consensus is not proof
 
-- [ ] Implement the same request/response schema and permission semantics for local and remote deployments.
-- [ ] Provide a local engine/runtime for robots and a centrally hosted server deployment.
-- [ ] Keep transport-specific code behind adapters; application code must not branch on backend-specific response formats.
-- [ ] Support health checks, capability negotiation and protocol-version negotiation.
-- [ ] Fail closed for protected operations when policy or identity cannot be verified; allow explicitly approved offline operations within their signed local policy.
+Spectral Engine supplies evidence and checks; it does not declare a proposition true merely because models agree. The consensus coordinator remains responsible for round orchestration and participant management.
 
-### 5.2 Local knowledge packs and synchronization
+A review result must distinguish:
+- participant position: APPROVE, OBJECT or ABSTAIN;
+- evidence assessment: SUPPORTED, PARTIALLY_SUPPORTED, CONTRADICTED, INSUFFICIENT or NOT_CHECKED;
+- unresolved blocking objections;
+- provenance and reproducible checks;
+- limitations, freshness and missing inputs.
 
-A robot is not expected to download the whole knowledge base. Support signed, scoped knowledge packs containing:
-- core baseline knowledge required for safe ordinary operation;
-- task-specific knowledge requested or provisioned in advance;
-- recently used/cacheable cells within local storage limits;
-- catalogue/index metadata required to resolve the pack;
+Do not collapse participant votes into a numeric truth score. A well-supported blocking objection must remain visible even if most participants approve.
+
+### 5.2 Evidence package and review request
+
+A bounded evidence package should include:
+- review/task/request IDs;
+- the precise claim, proposed solution or change being checked;
+- relevant spectral addresses and cell IDs;
+- supporting and contradicting sources;
+- provenance, version and freshness;
+- evidence status and applicable limitations;
+- missing information and suggested verification steps;
+- access restrictions and expiry.
+
+The external coordinator may submit a review request with the same correlation identifiers and a bounded scope. Spectral Engine returns evidence and structured findings; it does not dictate the consensus schedule.
+
+### 5.3 Consensus result contract
+
+Accept/store a reference to a structured result from the external coordinator containing:
+- task_id and cycle_id;
+- ordered round records and round type;
+- participant identities/model versions and availability;
+- each participant's position and rationale;
+- objections, their severity and resolution state;
+- cited evidence-package IDs and source references;
+- final recommendation and agreed/proposed actions;
+- remaining uncertainties;
+- consensus status: REACHED, NOT_REACHED, ABSTAINED or AWAITING_HUMAN;
+- evidence assessment listed in 5.1;
+- policy/permission decision kept separate from consensus;
+- timestamps, schema version and immutable history reference.
+
+A missing, disconnected or failed model is NOT a vote and never counts as APPROVE. The Spectral Engine adapter validates schema, identity, provenance references and permissions; it does not independently run the three rounds.
+
+### 5.4 Three-round and adaptive consensus ownership
+
+The external YJ-64/Engineering Core specification owns:
+1. DISCUSSION: independent proposals and reasoning;
+2. CRITIQUE: cross-review, assumptions, errors, missing data and risks;
+3. CONSENSUS: APPROVE / OBJECT / ABSTAIN with reasons.
+
+It also owns adaptive cycles, maximum rounds/cycles, deadlines, token/cost budgets, retry policy and transition to AWAITING_HUMAN. Spectral Engine must be compatible with this protocol and retain enough correlation/evidence references to support audit and repeatable review. Do not implement these orchestration stages inside Spectral Core.
+
+### 5.5 Base-initiated expert review
+
+Spectral Engine may initiate an expert-review request when it detects, for example:
+- conflicting knowledge cells or incompatible semantic relations;
+- a disputed or low-evidence claim with material impact;
+- a proposed change affecting multiple branches;
+- a suspicious structural change requiring independent review;
+- competing interpretations that cannot be resolved by deterministic validation.
+
+Flow:
+1. Engine records the trigger, evidence and affected scope.
+2. Engine creates a review-request event with a unique ID, bounded context and explicit purpose.
+3. The authorized external coordinator accepts/rejects the request and manages consensus.
+4. The coordinator returns a structured result/reference.
+5. Engine validates the returned envelope and records the result against the affected cells/proposal.
+6. Any protected/fundamental change remains staged until authorized human approval.
+
+The engine must not recursively trigger unbounded reviews. Apply deduplication, cooldown, per-domain budgets and escalation to human review.
+
+### 5.6 Agent actions and authority
+
+A consensus recommendation does not grant an agent new permissions. Agents may continue only with actions already allowed by their autonomy policy. Database writes, policy changes, exports, training use, irreversible operations and external side effects require the corresponding explicit grant or human confirmation. Protected knowledge changes always follow the owner-approval workflow.
+
+## 6. Local and network deployment
+
+### 6.1 One contract, two modes
+
+- [ ] Implement identical versioned request/response schemas and equivalent permission semantics for local and hosted deployments.
+- [ ] Provide a centrally hosted server and a local robot runtime behind the same service interface.
+- [ ] Keep transport-specific code behind adapters.
+- [ ] Add health checks, capability negotiation and protocol-version negotiation.
+- [ ] Fail closed for protected operations when identity/policy cannot be verified; permit only explicitly approved offline operations under signed local policy.
+
+### 6.2 Signed local knowledge packs
+
+A robot need not store the entire corpus. Packs may contain:
+- mandatory baseline knowledge for approved safe operation;
+- task-specific knowledge provisioned in advance;
+- recently used/cacheable cells within configured limits;
+- catalogue/index metadata needed to resolve the pack;
 - version, expiry, scope, provenance and integrity manifest.
 
-Synchronization must support:
-- incremental deltas rather than mandatory full downloads;
+### 6.3 Synchronization
+
+Support:
+- incremental deltas, not mandatory full downloads;
 - resumable transfer and idempotent application;
-- integrity verification before activation;
-- atomic activation/rollback of a pack;
-- explicit conflict handling when local and server versions diverge;
+- integrity/signature verification before activation;
+- atomic activation and rollback;
+- explicit conflicts when local and server versions diverge;
 - revocation/expiry notices and stale-pack policy;
-- bounded cache size and eviction that never removes mandatory baseline data;
-- queued telemetry and audit events during temporary disconnection.
+- bounded cache eviction that preserves mandatory baseline data;
+- queued permitted telemetry/audit events during disconnection.
 
-Offline mode must expose the age and scope of local knowledge. It must not silently claim that stale local knowledge is current. When an unavailable update is essential to a task, the agent must report the limitation or wait rather than inventing an answer.
+Offline mode exposes the age and scope of local knowledge. It never silently claims stale knowledge is current. If a required update is unavailable, the agent reports the limitation or waits rather than inventing an answer. Define how emergency revocation reaches long-disconnected devices and what limited safe operation remains possible until reconnection.
 
-## 6. Spectral Trust Gateway
+## 7. Spectral Trust Gateway
 
-The gateway is the mandatory enforcement boundary between clients/agents and protected knowledge. It must be enforced by the server, not merely by an SDK or client-side supervisor.
+The gateway is the mandatory enforcement boundary between clients/agents and protected knowledge. Enforcement is server-side, not merely in an SDK or client-side supervisor.
 
-### 6.1 Module identity and approved releases
+### 7.1 Identity and approved releases
 
 - [ ] Register approved supervisor/module identities, release versions, build IDs and signed manifests.
 - [ ] Verify release signatures against a root of trust held separately from ordinary knowledge storage.
-- [ ] Bind the approved release to its manifest/postulate version, declared capabilities and policy version.
-- [ ] Support expiry, revocation and replacement of compromised module releases.
-- [ ] Keep source-code openness compatible with signed, verifiable release artifacts; an open-source client is not itself proof of a trusted runtime.
+- [ ] Bind release to exact manifest/postulate version, declared capabilities and policy version.
+- [ ] Support expiry, revocation and replacement of compromised releases.
+- [ ] Allow open-source supervisor code while requiring verifiable signed release artifacts; source availability is not proof of runtime integrity.
 
-### 6.2 Challenge, integrity and runtime trust
+### 7.2 Challenge, integrity and runtime trust
 
 - [ ] Use server-issued one-time nonces and signed challenge responses bound to module ID, version, build, manifest version, session, device and requested scope.
 - [ ] Reject replayed, expired, mismatched or out-of-scope proofs.
-- [ ] Use hardware-backed attestation/TEE/secure boot evidence when the platform supports it.
-- [ ] Define explicit trust tiers for unattested, software-verified and hardware-attested clients.
-- [ ] Do not treat behavioural tests or a client-reported integrity flag as proof against a fully compromised operating system.
+- [ ] Use hardware-backed attestation/TEE/secure-boot evidence where supported.
+- [ ] Define trust tiers for unattested, software-verified and hardware-attested clients.
+- [ ] Never treat behavioural tests or client-reported integrity as proof against a fully compromised OS.
 - [ ] Re-evaluate trust and authorization for every protected request and sensitive operation.
 
-### 6.3 Supervisor and manifest checks
+### 7.3 Supervisor and manifest checks
 
-- [ ] Define a versioned supervisor conformance suite covering manifest adherence, unsafe requests, model disagreement, insufficient evidence, scope enforcement, data relay and refusal behaviour.
-- [ ] Bind each approved supervisor release to the exact manifest/postulate version it implements.
+- [ ] Define a versioned supervisor conformance suite: manifest adherence, unsafe requests, model disagreement, insufficient evidence, scope enforcement, data relay and refusal behaviour.
+- [ ] Bind each approved release to the exact manifest/postulate version it implements.
 - [ ] Support locally cached signed manifests for disconnected robots.
 - [ ] Refuse expanded access when the manifest is expired, revoked or inconsistent with policy.
-- [ ] Keep ordinary read access, reasoning verification, robot decision support and training/export permissions distinct.
+- [ ] Separate ordinary read, reasoning verification, robot decision support and training/export permissions.
 
-### 6.4 Limits of trust
+### 7.4 Limits of trust
 
-A client whose entire device and operating system are controlled by an attacker may falsify local reports or observe data after delivery. The gateway therefore limits server-side disclosure and privileges; it cannot promise to prevent every capture of information already delivered to a compromised endpoint. High-value knowledge must use narrow scopes, small responses, rate budgets and revocable access.
+A fully compromised endpoint may falsify local reports or observe data after delivery. The gateway limits server-side disclosure and privileges; it cannot promise to prevent every capture of information already delivered. High-value knowledge requires narrow scopes, small responses, aggregate budgets and revocable access.
 
-## 7. Network and behaviour monitoring
+## 8. Monitoring, correlation and quarantine
 
-Extend the existing diagnostic foundation rather than replacing it. Existing monitor/collector allowlists, bounded queues, retention limits and loopback-only receiver restrictions must remain in force.
+Extend the existing diagnostic foundation. Preserve current report allowlists, bounded queues, retention limits and loopback-only receiver restrictions.
 
-### 7.1 Event sources
+### 8.1 Event sources
 
-Collect privacy-minimized, structured events for:
-- inbound and outbound knowledge requests;
-- response size, scope and result metadata;
-- model responses where the integration has lawful/explicit permission to inspect them;
+Collect privacy-minimized structured events for:
+- inbound/outbound knowledge requests and response metadata;
+- model responses only where the integration has explicit lawful authority to inspect them;
 - agent tool calls and consequential actions;
 - knowledge relay/export/cache/training attempts;
 - authentication, attestation, policy and permission decisions;
-- synchronization and local-pack version events;
+- synchronization and local-pack versions;
 - failed, repeated, malformed or denied requests.
 
-Do not indiscriminately capture raw private conversations, API keys, credentials or full knowledge payloads in diagnostics. Content inspection must be explicitly scoped, minimized and access-controlled.
+Do not indiscriminately capture raw private conversations, API keys, credentials or complete knowledge payloads. Content inspection must be purpose-limited, minimized and access-controlled.
 
-### 7.2 Detection and correlation
+### 8.2 Detection and correlation
 
-- [ ] Establish per-device, per-application, per-account and per-session behavioural baselines.
-- [ ] Detect unusual query sequences, high-volume extraction, repeated probing of protected regions, suspicious response aggregation and attempts to reconstruct large knowledge areas through many small requests.
-- [ ] Correlate activity across devices and identities using verified relationships and confidence levels.
+- [ ] Establish per-device, per-application, per-account and per-session baselines.
+- [ ] Detect unusual query sequences, extraction volume, protected-region probing, response aggregation and many small queries that reconstruct larger domains.
+- [ ] Correlate activity across devices/identities using verified relationships and confidence levels.
 - [ ] Detect mismatch between declared application/module version and observed protocol behaviour.
-- [ ] Evaluate model outputs and agent actions against declared capabilities, policies and observed request history.
-- [ ] Use risk scoring with explainable signals, evidence retention and false-positive review.
-- [ ] Distinguish confirmed compromise, suspicious behaviour and ordinary unusual usage.
+- [ ] Evaluate model outputs and agent actions against declared capabilities, policy and server-observed request history.
+- [ ] Use explainable risk signals, evidence retention and false-positive review.
+- [ ] Distinguish confirmed compromise, suspicious behaviour and unusual-but-legitimate usage.
 
-Network traffic metadata alone cannot prove what a model reasoned about or what a compromised device did locally. Combine network observations with authenticated events, server-side access records and available platform attestation; label uncertainty explicitly.
+Traffic metadata alone cannot prove what a model reasoned about or what a compromised device did locally. Combine network observations with authenticated events, server-side access records and available attestation; label uncertainty explicitly.
 
-### 7.3 Coordinated device response
+### 8.3 Coordinated response
 
-- [ ] Maintain a device/identity association graph with provenance for every association.
-- [ ] Quarantine the confirmed compromised identity/device and restrict its access to the primary knowledge corpus.
+- [ ] Maintain a device/identity association graph with provenance for each association.
+- [ ] Quarantine confirmed compromised identities/devices from the primary corpus.
 - [ ] Evaluate associated devices individually; do not automatically quarantine every device sharing an account, address or network without corroborating evidence.
-- [ ] Preserve a controlled diagnostic channel for investigation and remediation.
+- [ ] Preserve a limited diagnostic/remediation channel.
 - [ ] Support human review, appeal, release from quarantine and credential/module revocation.
-- [ ] Record the reason, evidence, scope, timestamp, policy version and reviewer for every state transition.
+- [ ] Record reason, evidence, scope, timestamp, policy version and reviewer for every state transition.
 
-## 8. Quarantine and controlled deception
+## 9. Quarantine, decoys and extraction resistance
 
-Quarantine must isolate the suspicious node from real protected knowledge while retaining a limited observation and remediation channel.
+### 9.1 Quarantine states
 
-### 8.1 Quarantine policy
+- [ ] NORMAL: granted scope remains available.
+- [ ] SUSPICIOUS: enhanced monitoring, tighter rate/result budgets and step-up verification.
+- [ ] QUARANTINED: no access to authoritative knowledge; only approved diagnostic/remediation operations.
+- [ ] Make transitions reversible, auditable and subject to review/expiry.
+- [ ] Do not silently return fabricated authoritative answers to a quarantined caller.
 
-- [ ] Introduce explicit states: NORMAL, SUSPICIOUS and QUARANTINED.
-- [ ] NORMAL permits the granted scope.
-- [ ] SUSPICIOUS applies enhanced monitoring, tighter rate/result budgets and step-up verification.
-- [ ] QUARANTINED blocks access to the primary corpus and permits only approved diagnostic/remediation operations.
-- [ ] Make transitions reversible, auditable and subject to expiry/review where appropriate.
+### 9.2 Safe decoys
 
-### 8.2 Decoy data
-
-Use isolated synthetic decoy records, canary identifiers and traceable markers to detect unauthorized enumeration or redistribution. Decoys must:
-- be stored outside the authoritative knowledge corpus;
-- be unmistakably marked internally as synthetic and non-authoritative;
-- never be eligible for training, fine-tuning, robot control or ordinary knowledge synthesis;
+Use isolated synthetic decoy records, canary identifiers and traceable markers to detect unauthorized enumeration/redistribution. Decoys:
+- live outside the authoritative corpus;
+- are internally marked synthetic and non-authoritative;
+- cannot enter training, fine-tuning, robot control or ordinary knowledge synthesis;
 - never contain fabricated medical dosages, hazardous chemical formulations, weapon instructions or other actionable dangerous misinformation;
-- be traceable when a marker appears in later requests or external reports.
+- are traceable if a marker appears in later requests or reports.
 
-The quarantine system must not poison the real knowledge base or deliberately return dangerous false technical instructions. Where a safe decoy is not appropriate, return a restricted response or a controlled denial while continuing permitted observation.
+Do not poison the real knowledge base or deliberately return dangerous false technical instructions. Where a safe decoy is unsuitable, return a restricted response or controlled denial while preserving permitted observation.
 
-## 9. Distributed extraction and exfiltration controls
+### 9.3 Distributed extraction controls
 
 - [ ] Apply per-request, per-session, per-device, per-account and cross-device budgets.
-- [ ] Track cumulative semantic coverage and repeated complementary queries, not only raw request counts.
+- [ ] Track cumulative semantic coverage and complementary query patterns, not only request counts.
 - [ ] Detect coordinated low-volume queries that collectively reconstruct protected domains.
-- [ ] Apply adaptive throttling, scope reduction, step-up verification or quarantine according to evidence and risk.
-- [ ] Prevent result pagination, alternate endpoints, local caches and model-relay paths from bypassing the same aggregate budgets.
-- [ ] Keep an auditable explanation for every limit or denial.
-- [ ] Provide legitimate bulk export only through separately authorized, purpose-bound, logged workflows.
+- [ ] Apply adaptive throttling, scope reduction, step-up verification or quarantine based on evidence/risk.
+- [ ] Prevent pagination, alternate endpoints, local caches and model-relay paths from bypassing aggregate budgets.
+- [ ] Keep auditable explanations for limits/denials.
+- [ ] Provide legitimate bulk export only through separately authorized, purpose-bound and logged workflows.
 
-## 10. Consensus and autonomous-agent integration
+## 10. External YJ-64 and Engineering Core integration
 
-### 10.1 External contract only
+### 10.1 Boundary
 
-YJ-64 and YJ64 Engineering Core remain separate projects. Define a versioned Spectral API/event contract; do not modify their internal modules as part of this plan.
+YJ-64 and YJ64 Engineering Core remain separate repositories and retain their own implementation responsibilities. This plan adds only the Spectral Engine side of the API/event contract. Do not edit or import their internal modules.
 
-### 10.2 Supported interaction
+### 10.2 Required integration operations/events
 
-- [ ] Allow an authorized cloud agent or consensus coordinator to submit a bounded knowledge query.
-- [ ] Allow the engine to return evidence packages, provenance, contradictions and unresolved questions.
-- [ ] Allow a designated coordinator to request independent review of disputed knowledge or a proposed structural change.
-- [ ] Return structured results with task ID, request ID, participant/source references, evidence status, unresolved objections and policy restrictions.
-- [ ] Treat APPROVE/OBJECT/ABSTAIN as participant positions, not proof of truth or permission to act.
-- [ ] Preserve the distinction between a consensus recommendation and an authorized operation.
-- [ ] Route proposed changes to protected/fundamental knowledge through owner approval, regardless of model consensus.
+Support a versioned external interface for:
+- authorized bounded knowledge/evidence query;
+- evidence-package retrieval by ID;
+- request expert review;
+- review-request accepted/rejected;
+- review result available;
+- knowledge-change proposal submitted/approved/rejected (approval authority remains external/owner-controlled);
+- trust/policy denial and revocation notification.
 
-### 10.3 Safe autonomous actions
+Every event follows Section 3.4. Include task/correlation IDs so the external coordinator can associate evidence with its consensus cycles and durable agent task. Retry delivery safely; deduplicate by event ID/idempotency key; retain an auditable event status.
 
-An agent may continue only with actions already allowed by its policy. Database writes, policy changes, exports, training use, irreversible operations and actions affecting external systems require the corresponding explicit grant or human confirmation. The consensus mechanism cannot enlarge the agent's permissions.
+### 10.3 Durable task ownership and notifications
 
-## 11. Implementation batches — maximize useful work per run
+- YJ64 Engineering Core owns durable agent tasks, consensus task state, round/cycle history, retry/recovery and AWAITING_HUMAN state.
+- YJ-64 owns Android push delivery, deep links, pending-task UI and user-facing chat history.
+- Spectral Engine owns knowledge records, evidence packages, review-trigger records and its own access/security audit.
+- Spectral Engine may return a stable review reference and event so the external systems can display/notify the user. It must not implement Android notifications or become the only store of an autonomous agent's task history.
+- A disconnected app must not cause loss of the cloud task; external systems retry notification/event delivery when connectivity returns.
 
-Implementation should be grouped into complete vertical slices. Avoid spending separate runs on trivial file creation, isolated stubs or documentation-only placeholders. Each batch must include implementation, integration, tests and documentation for the functionality it claims.
+### 10.4 Compatibility with the external consensus protocol
 
-### Batch 0 — baseline and contracts
+The external coordinator owns the three standard stages, adaptive cycles, per-model failure handling, budget/deadline limits and transition to human intervention. Spectral Engine provides bounded evidence and checks; it records references to returned review outcomes and must not treat model absence as approval or consensus as authorization.
 
-- [ ] Reconfirm the target branch and current repository state.
-- [ ] Map existing database, extension, runtime, monitor, collector and server interfaces.
-- [ ] Freeze the v1 request/response/event schemas, permission vocabulary and threat model.
-- [ ] Add schema validation, contract tests and architecture documentation.
-- [ ] Record explicit non-goals and compatibility guarantees.
+## 11. Optimized implementation sequence — complete vertical slices
 
-### Batch 1 — usable knowledge engine vertical slice
+Implementation should maximize useful work per run. Combine compatible tasks into coherent batches that can be implemented, integrated and tested together. Do not spend a run only adding stubs, empty modules or documentation placeholders. Do not start a batch until its prerequisites are mapped. A batch may be split only if a concrete repository/tool/runtime limitation prevents a safe complete implementation.
 
-- [ ] Add a separate `spectral_engine` package with service/API boundary and storage adapter.
-- [ ] Implement knowledge-cell identity, provenance, evidence status, versioning and usage restrictions.
-- [ ] Implement hierarchical catalogue plus lexical retrieval and spectral-address resolution.
-- [ ] Implement bounded relation traversal, result budgets and evidence-package response.
-- [ ] Add deterministic seed fixtures and end-to-end tests proving a real query returns the correct permitted cells.
-- [ ] Keep embeddings as a pluggable retrieval component; do not make the first usable slice depend on an unselected embedding provider.
+### Batch 0 — repository reconnaissance, architecture freeze and executable contracts
 
-### Batch 2 — authorization and trusted access
+Complete in one run:
+- [ ] Reconfirm latest target branch and clean working state.
+- [ ] Map existing schema, extension, storage, runtime, monitor, collector, CI and test interfaces.
+- [ ] Identify compatibility constraints and migration strategy.
+- [ ] Freeze v1 request/response/event schemas, permission vocabulary, evidence statuses and threat model.
+- [ ] Define service boundaries and responsibility contracts for YJ-64/Engineering Core.
+- [ ] Add executable schema validation, contract fixtures and tests.
+- [ ] Add architecture/operations documentation and explicit non-goals.
 
-- [ ] Implement the server-side Spectral Trust Gateway and default-deny policy checks.
-- [ ] Add caller/device/module identities, signed release manifests, nonce challenge and replay protection.
-- [ ] Enforce distinct read, relay, decision-support, training, cache and export permissions.
-- [ ] Add manifest version checks, revocation and trust-tier handling.
-- [ ] Integrate the gateway into every knowledge read/write/export path.
-- [ ] Add negative tests for spoofed identity, stale nonce, revoked release, missing permission, scope escalation and direct API bypass.
+Acceptance: schemas validate valid fixtures and reject malformed/unknown/oversized/expired requests; existing behaviour remains unchanged.
 
-### Batch 3 — monitoring, correlation and quarantine
+### Batch 1 — end-to-end knowledge service vertical slice
 
-- [ ] Extend the existing monitor/collector with versioned, privacy-minimized access, model and agent event schemas.
-- [ ] Add server-side access accounting, anomaly rules, cumulative budgets and cross-device correlation.
-- [ ] Add NORMAL/SUSPICIOUS/QUARANTINED state management and per-device policy enforcement.
-- [ ] Add isolated synthetic decoys/canaries and marker detection with strict non-authoritative tagging.
-- [ ] Add safe diagnostic access, review, release and revocation workflows.
-- [ ] Test coordinated low-volume extraction, event spoofing, false-positive cases and quarantine isolation.
+Combine service boundary, data model and first real retrieval path:
+- [ ] Add a separate `spectral_engine` package/service boundary and storage adapter.
+- [ ] Implement knowledge-cell identity, spectral address, provenance, evidence status, versioning, scope and use restrictions.
+- [ ] Implement hierarchical catalogue, lexical retrieval, spectral-address resolution and bounded relation traversal.
+- [ ] Implement evidence-package response, freshness and result/token/byte budgets.
+- [ ] Add deterministic seed fixtures and real end-to-end query tests.
+- [ ] Add migration/backup/rebuild tests for the selected initial storage backend.
+- [ ] Keep embeddings pluggable; first working vertical slice must not depend on an unselected embedding provider.
 
-### Batch 4 — local mode and synchronization
+Acceptance: a real authenticated test query resolves the expected address, retrieves only permitted cells and returns provenance/evidence; unrelated/unauthorized cells are excluded.
 
-- [ ] Implement the same access contract for local and hosted service adapters.
-- [ ] Add signed scoped knowledge packs, local cache and version manifest.
+### Batch 2 — trust gateway, permissions and supervisor verification
+
+Implement the complete enforcement path together:
+- [ ] Add server-side default-deny gateway and authenticated subject/device/application/module identities.
+- [ ] Add signed release manifests, root-key verification, nonce challenge and replay protection.
+- [ ] Add manifest/postulate binding, revocation and trust tiers.
+- [ ] Enforce read, answer, reasoning, robot-decision, relay, training, cache, export, copy and change permissions.
+- [ ] Put gateway checks in every read, write, search, relation traversal, pack, relay and export path.
+- [ ] Add negative/integration tests for spoofing, replay, expired/revoked releases, scope escalation, direct-storage/API bypass and missing permissions.
+
+Acceptance: no protected path bypasses policy; a read grant cannot be used to train, export or relay without separate grants.
+
+### Batch 3 — monitoring, extraction detection and quarantine
+
+Combine event instrumentation, risk evaluation and response:
+- [ ] Extend existing monitor/collector with versioned privacy-minimized request, model, agent and policy events.
+- [ ] Add server-side access accounting, per-scope and cumulative semantic budgets.
+- [ ] Add anomaly detection and cross-session/device correlation with explainable evidence.
+- [ ] Add NORMAL/SUSPICIOUS/QUARANTINED state and enforce it at the gateway.
+- [ ] Add isolated safe decoys/canaries and marker detection.
+- [ ] Add review, appeal, remediation, release and credential/module revocation workflows.
+- [ ] Test coordinated low-volume extraction, event spoofing, false positives, decoy isolation and quarantine bypass attempts.
+
+Acceptance: tested extraction patterns are detected and constrained; suspicious signals alone do not automatically condemn all associated devices; quarantined identities cannot read authoritative corpus.
+
+### Batch 4 — local runtime, signed packs and synchronization
+
+Implement offline operation as a complete vertical slice:
+- [ ] Implement local adapter using the same contract and authorization semantics.
+- [ ] Add signed scoped knowledge packs and local cache.
 - [ ] Add resumable delta sync, integrity verification, atomic activation and rollback.
-- [ ] Add offline queueing for permitted events and stale-knowledge signalling.
-- [ ] Test disconnection, interrupted transfer, stale/revoked pack, conflicting versions and server recovery.
+- [ ] Add expiry/revocation/stale-pack policy and mandatory baseline retention.
+- [ ] Queue permitted audit/sync events while offline and replay idempotently.
+- [ ] Test disconnect/reconnect, interrupted downloads, stale/revoked packs, conflicts, rollback, disk limits and process restart.
 
-### Batch 5 — consensus/agent adapter
+Acceptance: a robot can answer permitted tasks from an approved local pack while disconnected, clearly reports freshness/scope, and safely synchronizes when reconnected.
 
-- [ ] Implement the external versioned API/event adapter for authorized YJ-64/Engineering Core callers.
-- [ ] Support bounded evidence requests and structured result delivery.
-- [ ] Support independent review requests for disputed knowledge and staged change proposals.
-- [ ] Enforce that consensus cannot grant permissions or approve protected changes.
-- [ ] Add contract tests with simulated external clients; do not import YJ-64 application internals.
+### Batch 5 — evidence review and external consensus/event bridge
 
-### Batch 6 — hardening and release gate
+Implement Spectral Engine's side of the integration only:
+- [ ] Add versioned API/event adapter for authenticated YJ-64/Engineering Core callers.
+- [ ] Implement bounded evidence query/package retrieval and structured evidence assessments.
+- [ ] Implement base-initiated expert-review events for configured conflicts/uncertainty/change proposals.
+- [ ] Add event acknowledgement, retry/backoff, idempotency, expiry, dead-letter and replay-safe recovery.
+- [ ] Validate and retain references to structured consensus results, objections and evidence.
+- [ ] Enforce that consensus cannot grant permissions, execute agent actions or approve protected changes.
+- [ ] Add simulated external-client contract tests, including duplicate/out-of-order/expired events and unavailable coordinator.
 
-- [ ] Run the complete existing test suite plus new unit, integration, end-to-end and adversarial tests.
-- [ ] Add deterministic fuzz/property-style tests for schemas, permissions, address resolution, synchronization and event correlation.
-- [ ] Test concurrent requests, slow/unavailable storage, disk-full conditions, interrupted sync and process restart.
-- [ ] Verify logs do not contain secrets or unrestricted private payloads.
-- [ ] Verify backups, migrations, rollback and version compatibility.
+Acceptance: an external coordinator can request evidence, receive it, return a structured review result and correlate it to the originating task; the engine can initiate a bounded review request without implementing consensus rounds itself.
+
+### Batch 6 — integrated hardening and release gate
+
+Run as one integrated verification pass:
+- [ ] Run all existing tests plus new unit, integration, end-to-end and adversarial tests.
+- [ ] Add deterministic fuzz/property tests for schemas, permissions, address resolution, event handling, sync and correlation.
+- [ ] Test concurrency, slow/unavailable storage, disk-full, interrupted sync, process restart and partial service failure.
+- [ ] Verify logs contain no secrets or unnecessary private payloads.
+- [ ] Verify migrations, backups, restore, rollback and version compatibility.
 - [ ] Run static analysis and dependency/license checks where supported.
-- [ ] Document deployment, key custody, monitoring, incident response and recovery.
-- [ ] Require independent security review before production or multi-tenant exposure.
+- [ ] Document deployment, key custody, operations, incident response and recovery.
+- [ ] Require independent security review before production or multi-tenant/high-value exposure.
 
-## 12. Acceptance criteria
+Acceptance: full CI green, no regression in existing Spectral Core behaviour, release checklist complete, and unresolved limitations explicitly documented.
 
-The project is not complete because packages, classes, API routes or manifest entries exist. Each claimed feature must be exercised through its real integrated path.
+## 12. Acceptance criteria across the complete project
 
-1. The same versioned request produces semantically equivalent authorization and response behaviour in local and network modes.
+The project is not complete because packages, classes, routes or manifest entries exist. Every claimed capability must work through its integrated path.
+
+1. Local and hosted deployments use the same versioned contract and equivalent authorization semantics.
 2. A real query resolves spectral addresses, searches the catalogue, retrieves permitted cells and returns provenance/evidence.
-3. Embedding similarity alone cannot merge distinct identities or alter protected knowledge.
-4. A client cannot bypass the trust gateway by calling a lower-level storage or alternate API path.
+3. Embedding similarity alone cannot merge identities or alter protected knowledge.
+4. No client can bypass the gateway through a lower-level store or alternate endpoint.
 5. Missing, expired, replayed or revoked credentials/proofs fail closed for protected operations.
 6. Read permission does not imply training, relay, export or copy permission.
-7. Local robots can answer permitted tasks from signed local packs while offline and clearly identify stale or incomplete knowledge.
+7. Robots operate offline from signed local packs and clearly identify stale/incomplete knowledge.
 8. Synchronization is resumable, integrity-checked, idempotent and recoverable after interruption.
-9. Monitoring detects tested extraction patterns across multiple sessions/devices without treating one unusual request as conclusive compromise.
-10. Quarantine isolates the node from the authoritative corpus while retaining only the approved diagnostic/remediation channel.
-11. Decoy markers are detectable, and decoy content cannot enter authoritative knowledge, training or robot-control paths.
-12. Consensus can request evidence/review but cannot authorize protected writes or expand agent permissions.
-13. Every security decision is auditable without logging secrets or unnecessary private content.
-14. Existing Spectral Core routing, address, extension, snapshot and recovery tests remain green.
-15. CI verifies unit/integration tests, schema/guard checks and static validation. A passing build alone is not a release gate.
+9. Monitoring detects tested extraction patterns across sessions/devices without treating one unusual request as conclusive compromise.
+10. Quarantine isolates the node from authoritative knowledge while retaining only approved diagnostic/remediation access.
+11. Decoy markers are detectable and decoys cannot enter authoritative knowledge, training or robot-control paths.
+12. Spectral Engine can return structured evidence and initiate a bounded expert-review event.
+13. External consensus results preserve round/participant/objection/evidence references; missing models never count as approval.
+14. Consensus cannot authorize protected writes or expand agent permissions.
+15. Durable agent-task state and Android push remain owned by Engineering Core/YJ-64, not Spectral Engine.
+16. Every security decision is auditable without logging secrets or unnecessary private content.
+17. Existing Spectral Core routing, address, extension, snapshot and recovery tests remain green.
+18. CI verifies unit/integration tests, schema/guard checks and static validation. A passing build alone is not a release gate.
 
 ## 13. Release gates and unresolved design decisions
 
-Do not describe the engine as production-secure or suitable for multi-tenant/high-value knowledge until the following are resolved and tested:
-
-- corpus storage backend and measured scale/concurrency requirements;
-- root-key custody, signing and recovery procedures;
+Do not describe the engine as production-secure or suitable for multi-tenant/high-value knowledge until these are resolved and tested:
+- corpus storage backend and measured scale/concurrency;
+- root-key custody, signing, rotation and recovery;
 - device identity and hardware-attestation support matrix;
-- local-pack expiry and emergency revocation policy during long disconnections;
-- privacy/legal basis and retention policy for model/agent telemetry;
+- emergency revocation for long-disconnected robots;
+- lawful basis, minimization and retention for model/agent telemetry;
 - cross-device correlation confidence and false-positive review;
-- decoy deployment boundaries and incident handling;
-- operational availability, backup retention, disaster recovery and service-level objectives;
+- safe decoy boundaries and incident handling;
+- service availability, backup retention, disaster recovery and service-level objectives;
+- external event contract compatibility and coordinator outage behaviour;
 - independent security review and penetration testing.
 
-The first release should be a controlled, single-tenant deployment with narrow scopes and explicit operators. Expand deployment only after the corresponding release gates pass.
+Start with a controlled single-tenant deployment, narrow scopes and explicit operators. Expand only after the corresponding release gates pass.
